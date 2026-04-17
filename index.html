@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Anon Roulette</title>
+
+<style>
+body {
+  margin:0;
+  background:#0f0f0f;
+  color:#fff;
+  font-family:sans-serif;
+  text-align:center;
+}
+
+h2 { margin-top:15px; }
+
+.container {
+  display:flex;
+  justify-content:center;
+  gap:20px;
+  margin-top:20px;
+}
+
+video {
+  width:220px;
+  height:220px;
+  border-radius:50%;
+  object-fit:cover;
+  border:3px solid #333;
+}
+
+#chat {
+  width:300px;
+  height:180px;
+  overflow:auto;
+  border:1px solid #333;
+  margin:15px auto;
+  padding:10px;
+  background:#1a1a1a;
+  border-radius:10px;
+}
+
+.controls {
+  margin-top:10px;
+}
+
+input {
+  padding:10px;
+  width:200px;
+  border-radius:10px;
+  border:none;
+}
+
+button {
+  padding:10px 15px;
+  margin:5px;
+  border:none;
+  border-radius:10px;
+  background:#4CAF50;
+  color:#fff;
+  cursor:pointer;
+}
+
+button:hover {
+  opacity:0.8;
+}
+
+select {
+  padding:8px;
+  border-radius:8px;
+}
+</style>
+
+</head>
+<body>
+
+<h2>🔥 Anon Roulette</h2>
+
+<select id="gender">
+<option value="any">Любой пол</option>
+<option value="male">Мужской</option>
+<option value="female">Женский</option>
+</select>
+
+<div class="container">
+  <video id="local" autoplay muted></video>
+  <video id="remote" autoplay></video>
+</div>
+
+<div id="chat"></div>
+
+<div class="controls">
+  <input id="msg" placeholder="Сообщение">
+  <button onclick="sendMsg()">Отправить</button>
+</div>
+
+<div class="controls">
+  <button onclick="start()">Старт</button>
+  <button onclick="next()">Следующий</button>
+</div>
+
+<script>
+let ws = new WebSocket("wss://YOUR_SERVER.onrender.com");
+let pc, localStream;
+
+// старт
+async function start(){
+  localStream = await navigator.mediaDevices.getUserMedia({video:true,audio:true});
+  local.srcObject = localStream;
+
+  ws.send(JSON.stringify({
+    type:"find",
+    gender: gender.value
+  }));
+}
+
+// сервер
+ws.onmessage = async msg=>{
+  const data = JSON.parse(msg.data);
+
+  if(data.type==="matched"){
+    startRTC();
+  }
+
+  if(data.type==="signal"){
+    handleSignal(data.data);
+  }
+
+  if(data.type==="chat"){
+    chat.innerHTML += `<div>👤 ${data.text}</div>`;
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  if(data.type==="next"){
+    next();
+  }
+};
+
+// WebRTC
+function startRTC(){
+  pc = new RTCPeerConnection({
+    iceServers:[{urls:"stun:stun.l.google.com:19302"}]
+  });
+
+  localStream.getTracks().forEach(t=>pc.addTrack(t,localStream));
+
+  pc.ontrack = e=> remote.srcObject = e.streams[0];
+
+  pc.onicecandidate = e=>{
+    if(e.candidate){
+      ws.send(JSON.stringify({
+        type:"signal",
+        data:{ice:e.candidate}
+      }));
+    }
+  };
+
+  pc.createOffer().then(o=>{
+    pc.setLocalDescription(o);
+    ws.send(JSON.stringify({
+      type:"signal",
+      data:{offer:o}
+    }));
+  });
+}
+
+async function handleSignal(data){
+  if(data.offer){
+    await pc.setRemoteDescription(data.offer);
+    const ans = await pc.createAnswer();
+    await pc.setLocalDescription(ans);
+
+    ws.send(JSON.stringify({
+      type:"signal",
+      data:{answer:ans}
+    }));
+  }
+
+  if(data.answer){
+    await pc.setRemoteDescription(data.answer);
+  }
+
+  if(data.ice){
+    pc.addIceCandidate(new RTCIceCandidate(data.ice));
+  }
+}
+
+// чат
+function sendMsg(){
+  if(!msg.value) return;
+
+  ws.send(JSON.stringify({
+    type:"chat",
+    text:msg.value
+  }));
+
+  chat.innerHTML += `<div>🟢 Ты: ${msg.value}</div>`;
+  chat.scrollTop = chat.scrollHeight;
+
+  msg.value="";
+}
+
+// следующий
+function next(){
+  if(pc) pc.close();
+  chat.innerHTML="";
+  start();
+}
+</script>
+
+</body>
+</html>
